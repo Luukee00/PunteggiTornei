@@ -52,6 +52,18 @@ function App() {
     return () => { active = false; supabase.removeChannel(channel); };
   }, [room]);
   useEffect(() => {
+    if (!overlay || !supabase) return;
+    let active = true;
+    const refresh = async () => {
+      const { data, error } = await supabase.from('score_rooms').select('state').eq('room_code', room).maybeSingle();
+      if (!active || error || !data?.state) return;
+      const next = { ...initial, ...data.state, running: false };
+      setGame(current => JSON.stringify(current) === JSON.stringify(next) ? current : next);
+    };
+    const timer = setInterval(refresh, 1000);
+    return () => { active = false; clearInterval(timer); };
+  }, [room, overlay]);
+  useEffect(() => {
     if (overlay || !roomReady) return;
     localStorage.setItem(roomKey(room), JSON.stringify(game));
     if (!supabase) return;
