@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Settings, Minus, Plus, Play, Pause, RotateCcw, X, Copy, Check, Shuffle } from 'lucide-react';
 import './style.css';
 import './overlay.css';
+import { supabase } from './supabase';
 
 const initial = { names: ['CASA', 'OSPITI'], scores: [0, 0], duration: 60, remaining: 3600, running: false };
 const roomKey = room => `volley-score:${room}`;
@@ -16,8 +17,13 @@ function App() {
   const overlay = new URLSearchParams(location.search).get('view') === 'overlay';
   const [room, setRoom] = useState(getRoom);
   const [game, setGame] = useState(() => readRoom(getRoom()));
+  const [roomReady, setRoomReady] = useState(false);
+  const gameRef = useRef(game);
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    gameRef.current = game;
+  }, [game]);
   useEffect(() => {
     document.documentElement.classList.toggle('overlay-page', overlay);
     return () => document.documentElement.classList.remove('overlay-page');
@@ -28,18 +34,35 @@ function App() {
     if (location.search !== url.search) history.replaceState(null, '', url);
   }, [room]);
   useEffect(() => {
-    if (overlay) {
-      const events = new EventSource(`/__score-events?room=${encodeURIComponent(room)}`);
-      events.onmessage = event => {
-        if (!event.data || event.data === 'null') return;
-        try { setGame({ ...initial, ...JSON.parse(event.data), running: false }); } catch { /* ignore invalid room data */ }
-      };
-      return () => events.close();
-    }
-    const serialized = JSON.stringify(game);
-    localStorage.setItem(roomKey(room), serialized);
-    fetch(`/__score?room=${encodeURIComponent(room)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: serialized }).catch(() => {});
-  }, [game, room, overlay]);
+    let active = true;
+    setRoomReady(false);
+    if (!supabase) { setRoomReady(true); return; }
+    supabase.from('score_rooms').select('state').eq('room_code', room).maybeSingle()
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) console.error('Supabase load failed:', error.message);
+        if (data?.state) setGame({ ...initial, ...data.state, running: false });
+        setRoomReady(true);
+      });
+    const channel = supabase.channel(`score-room:${room}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'score_rooms', filter: `room_code=eq.${room}` }, payload => {
+        if (payload.new?.state && JSON.stringify(payload.new.state) !== JSON.stringify(gameRef.current)) {
+          setGame({ ...initial, ...payload.new.state, running: false });
+        }
+      })
+      .subscribe(status => { if (status === 'CHANNEL_ERROR') console.error('Supabase Realtime connection failed'); });
+    return () => { active = false; supabase.removeChannel(channel); };
+  }, [room]);
+  useEffect(() => {
+    if (overlay || !roomReady) return;
+    localStorage.setItem(roomKey(room), JSON.stringify(game));
+    if (!supabase) return;
+    const timeout = setTimeout(() => {
+      supabase.from('score_rooms').upsert({ room_code: room, state: game, updated_at: new Date().toISOString() }, { onConflict: 'room_code' })
+        .then(({ error }) => { if (error) console.error('Supabase save failed:', error.message); });
+    }, 100);
+    return () => clearTimeout(timeout);
+  }, [game, room, overlay, roomReady]);
   useEffect(() => {
     if (overlay || !game.running) return;
     const timer = setInterval(() => setGame(g => {
@@ -58,7 +81,7 @@ function App() {
   const switchRoom = code => {
     const next = code.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 12);
     if (!next || next === room) return;
-    setRoom(next); setGame(readRoom(next));
+    setRoom(next); setGame(readRoom(next)); setRoomReady(false);
   };
   const overlayUrl = new URL(location.href); overlayUrl.searchParams.set('room', room); overlayUrl.searchParams.set('view', 'overlay');
   const copyOverlay = async () => { try { await navigator.clipboard.writeText(overlayUrl.href); setCopied(true); setTimeout(() => setCopied(false), 1800); } catch { window.prompt('Copia il link OBS:', overlayUrl.href); } };
