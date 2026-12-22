@@ -5,12 +5,23 @@ import './style.css';
 import './overlay.css';
 import { supabase } from './supabase';
 
-const initial = { names: ['CASA', 'OSPITI'], scores: [0, 0], duration: 60, remaining: 3600, running: false };
+const initial = { names: ['CASA', 'OSPITI'], scores: [0, 0], duration: 60, remaining: 3600, running: false, endsAt: null };
 const roomKey = room => `volley-score:${room}`;
 const makeRoom = () => Math.random().toString(36).slice(2, 8).toUpperCase();
 const getRoom = () => new URLSearchParams(location.search).get('room')?.toUpperCase() || makeRoom();
+function normalizeState(value) {
+  const state = { ...initial, ...value };
+  if (state.running && state.endsAt) {
+    state.remaining = Math.max(0, Math.ceil((state.endsAt - Date.now()) / 1000));
+    if (!state.remaining) { state.running = false; state.endsAt = null; }
+  } else {
+    state.running = false;
+    state.endsAt = null;
+  }
+  return state;
+}
 function readRoom(room) {
-  try { return { ...initial, ...JSON.parse(localStorage.getItem(roomKey(room)) || '{}'), running: false }; }
+  try { return normalizeState(JSON.parse(localStorage.getItem(roomKey(room)) || '{}')); }
   catch { return { ...initial }; }
 }
 function App() {
@@ -39,13 +50,13 @@ function App() {
       .then(({ data, error }) => {
         if (!active) return;
         if (error) console.error('Supabase load failed:', error.message);
-        if (data?.state) setGame({ ...initial, ...data.state, running: false });
+        if (data?.state) setGame(normalizeState(data.state));
         setRoomReady(true);
       });
     const channel = supabase.channel(`score-room:${room}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'score_rooms', filter: `room_code=eq.${room}` }, payload => {
         if (payload.new?.state && payload.new.updated_by !== clientId.current) {
-          setGame({ ...initial, ...payload.new.state, running: false });
+          setGame(normalizeState(payload.new.state));
         }
       })
       .subscribe(status => { if (status === 'CHANNEL_ERROR') console.error('Supabase Realtime connection failed'); });
@@ -57,7 +68,7 @@ function App() {
     const refresh = async () => {
       const { data, error } = await supabase.from('score_rooms').select('state').eq('room_code', room).maybeSingle();
       if (!active || error || !data?.state) return;
-      const next = { ...initial, ...data.state, running: false };
+      const next = normalizeState(data.state);
       setGame(current => JSON.stringify(current) === JSON.stringify(next) ? current : next);
     };
     const timer = setInterval(refresh, 1000);
@@ -77,20 +88,23 @@ function App() {
     return () => clearTimeout(timeout);
   }, [game, room, overlay, roomReady]);
   useEffect(() => {
-    if (overlay || !game.running) return;
+    if (!game.running || !game.endsAt) return;
     const timer = setInterval(() => setGame(g => {
-      if (g.remaining <= 1) return { ...g, remaining: 0, running: false };
-      return { ...g, remaining: g.remaining - 1 };
+      const remaining = Math.max(0, Math.ceil((g.endsAt - Date.now()) / 1000));
+      return remaining ? { ...g, remaining } : { ...g, remaining: 0, running: false, endsAt: null };
     }), 1000);
     return () => clearInterval(timer);
-  }, [game.running, overlay]);
+  }, [game.running, game.endsAt]);
   const update = fn => setGame(g => fn({ ...g, names: [...g.names], scores: [...g.scores] }));
   const point = (i, n) => update(g => { g.scores[i] = Math.max(0, g.scores[i] + n); return g; });
   const name = (i, value) => update(g => { g.names[i] = value.toUpperCase(); return g; });
   const time = `${String(Math.floor(game.remaining / 60)).padStart(2, '0')}:${String(game.remaining % 60).padStart(2, '0')}`;
-  const toggleTimer = () => setGame(g => ({ ...g, running: !g.running && g.remaining > 0 }));
-  const reset = () => setGame(g => ({ ...g, scores: [0, 0], remaining: g.duration * 60, running: false }));
-  const setDuration = value => update(g => { const minutes = Math.max(1, Math.min(240, Number(value) || 1)); g.duration = minutes; g.remaining = minutes * 60; g.running = false; return g; });
+  const toggleTimer = () => setGame(g => {
+    if (g.running) return { ...g, remaining: Math.max(0, Math.ceil((g.endsAt - Date.now()) / 1000)), running: false, endsAt: null };
+    return g.remaining > 0 ? { ...g, running: true, endsAt: Date.now() + g.remaining * 1000 } : g;
+  });
+  const reset = () => setGame(g => ({ ...g, scores: [0, 0], remaining: g.duration * 60, running: false, endsAt: null }));
+  const setDuration = value => update(g => { const minutes = Math.max(1, Math.min(240, Number(value) || 1)); g.duration = minutes; g.remaining = minutes * 60; g.running = false; g.endsAt = null; return g; });
   const switchRoom = code => {
     const next = code.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 12);
     if (!next || next === room) return;
