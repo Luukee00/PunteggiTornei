@@ -18,12 +18,10 @@ function App() {
   const [room, setRoom] = useState(getRoom);
   const [game, setGame] = useState(() => readRoom(getRoom()));
   const [roomReady, setRoomReady] = useState(false);
-  const gameRef = useRef(game);
+  const clientId = useRef(crypto.randomUUID());
+  const saveQueue = useRef(Promise.resolve());
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    gameRef.current = game;
-  }, [game]);
   useEffect(() => {
     document.documentElement.classList.toggle('overlay-page', overlay);
     return () => document.documentElement.classList.remove('overlay-page');
@@ -46,7 +44,7 @@ function App() {
       });
     const channel = supabase.channel(`score-room:${room}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'score_rooms', filter: `room_code=eq.${room}` }, payload => {
-        if (payload.new?.state && JSON.stringify(payload.new.state) !== JSON.stringify(gameRef.current)) {
+        if (payload.new?.state && payload.new.updated_by !== clientId.current) {
           setGame({ ...initial, ...payload.new.state, running: false });
         }
       })
@@ -58,8 +56,11 @@ function App() {
     localStorage.setItem(roomKey(room), JSON.stringify(game));
     if (!supabase) return;
     const timeout = setTimeout(() => {
-      supabase.from('score_rooms').upsert({ room_code: room, state: game, updated_at: new Date().toISOString() }, { onConflict: 'room_code' })
-        .then(({ error }) => { if (error) console.error('Supabase save failed:', error.message); });
+      const state = { ...game };
+      saveQueue.current = saveQueue.current.then(async () => {
+        const { error } = await supabase.from('score_rooms').upsert({ room_code: room, state, updated_by: clientId.current, updated_at: new Date().toISOString() }, { onConflict: 'room_code' });
+        if (error) console.error('Supabase save failed:', error.message);
+      }).catch(error => console.error('Supabase save failed:', error));
     }, 100);
     return () => clearTimeout(timeout);
   }, [game, room, overlay, roomReady]);
