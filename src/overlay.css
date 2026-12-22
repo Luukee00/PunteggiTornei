@@ -1,0 +1,95 @@
+/* Compact broadcast scoreboard; the Browser Source remains transparent around it. */
+html.overlay-page,
+html.overlay-page body,
+html.overlay-page body #root {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  background: transparent !important;
+}
+
+.overlay {
+  padding: 0;
+}
+
+.scorebar {
+  width: min(860px, 82vw);
+  height: 82px;
+  grid-template-columns: minmax(0, 1fr) 154px minmax(0, 1fr);
+  border-radius: 48px;
+  background: linear-gradient(180deg, #151517, #080809);
+  box-shadow: 0 4px 18px #0007;
+}
+
+.scorebar:before {
+  inset: 0;
+  border: 2px solid transparent;
+  border-radius: 48px;
+}
+
+.scorebar-red {
+  margin: 0;
+  border: 2px solid #d91528;
+  border-right: 0;
+  border-radius: 48px 0 0 48px;
+}
+
+.scorebar-gold {
+  margin: 0;
+  border: 2px solid #dcae42;
+  border-left: 0;
+  border-radius: 0 48px 48px 0;
+}
+
+.scorebar-team {
+  padding: 0 18px;
+}
+
+.scorebar-team b {
+  font-size: clamp(14px, 1.65vw, 23px);
+}
+
+.scorebar-center {
+  position: relative;
+  margin: -7px -1px;
+  border-width: 3px;
+  border-radius: 16px;
+}
+
+.scorebar-points {
+  gap: 9px;
+}
+
+.scorebar-points strong {
+  font-size: 47px;
+}
+
+.scorebar-points i {
+  font-size: 30px;
+}
+
+.scorebar-clock {
+  margin-top: 1px;
+  font-size: 13px;
+}
+
+@media (max-width: 600px) {
+  .scorebar {
+    width: 90vw;
+    height: 66px;
+    grid-template-columns: minmax(0, 1fr) 116px minmax(0, 1fr);
+    border-radius: 38px;
+  }
+  .scorebar:before { border-radius: 38px; }
+  .scorebar-red { border-radius: 38px 0 0 38px; }
+  .scorebar-gold { border-radius: 0 38px 38px 0; }
+  .scorebar-team { padding: 0 9px; }
+  .scorebar-team b { font-size: clamp(10px, 2.8vw, 15px); }
+  .scorebar-center { margin: -5px -1px; border-radius: 12px; }
+  .scorebar-points { gap: 5px; }
+  .scorebar-points strong { font-size: 36px; }
+  .scorebar-points i { font-size: 23px; }
+  .scorebar-clock { font-size: 11px; }
+}

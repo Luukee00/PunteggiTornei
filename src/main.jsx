@@ -1,0 +1,69 @@
+import React, { useEffect, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { Settings, Minus, Plus, Play, Pause, RotateCcw, X, Copy, Check, Shuffle } from 'lucide-react';
+import './style.css';
+import './overlay.css';
+
+const initial = { names: ['CASA', 'OSPITI'], scores: [0, 0], duration: 60, remaining: 3600, running: false };
+const roomKey = room => `volley-score:${room}`;
+const makeRoom = () => Math.random().toString(36).slice(2, 8).toUpperCase();
+const getRoom = () => new URLSearchParams(location.search).get('room')?.toUpperCase() || makeRoom();
+function readRoom(room) {
+  try { return { ...initial, ...JSON.parse(localStorage.getItem(roomKey(room)) || '{}'), running: false }; }
+  catch { return { ...initial }; }
+}
+function App() {
+  const overlay = new URLSearchParams(location.search).get('view') === 'overlay';
+  const [room, setRoom] = useState(getRoom);
+  const [game, setGame] = useState(() => readRoom(getRoom()));
+  const [open, setOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    document.documentElement.classList.toggle('overlay-page', overlay);
+    return () => document.documentElement.classList.remove('overlay-page');
+  }, [overlay]);
+  useEffect(() => {
+    const url = new URL(location.href); url.searchParams.set('room', room);
+    if (!overlay) url.searchParams.delete('view');
+    if (location.search !== url.search) history.replaceState(null, '', url);
+  }, [room]);
+  useEffect(() => {
+    if (overlay) {
+      const events = new EventSource(`/__score-events?room=${encodeURIComponent(room)}`);
+      events.onmessage = event => {
+        if (!event.data || event.data === 'null') return;
+        try { setGame({ ...initial, ...JSON.parse(event.data), running: false }); } catch { /* ignore invalid room data */ }
+      };
+      return () => events.close();
+    }
+    const serialized = JSON.stringify(game);
+    localStorage.setItem(roomKey(room), serialized);
+    fetch(`/__score?room=${encodeURIComponent(room)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: serialized }).catch(() => {});
+  }, [game, room, overlay]);
+  useEffect(() => {
+    if (overlay || !game.running) return;
+    const timer = setInterval(() => setGame(g => {
+      if (g.remaining <= 1) return { ...g, remaining: 0, running: false };
+      return { ...g, remaining: g.remaining - 1 };
+    }), 1000);
+    return () => clearInterval(timer);
+  }, [game.running, overlay]);
+  const update = fn => setGame(g => fn({ ...g, names: [...g.names], scores: [...g.scores] }));
+  const point = (i, n) => update(g => { g.scores[i] = Math.max(0, g.scores[i] + n); return g; });
+  const name = (i, value) => update(g => { g.names[i] = value.toUpperCase(); return g; });
+  const time = `${String(Math.floor(game.remaining / 60)).padStart(2, '0')}:${String(game.remaining % 60).padStart(2, '0')}`;
+  const toggleTimer = () => setGame(g => ({ ...g, running: !g.running && g.remaining > 0 }));
+  const reset = () => setGame(g => ({ ...g, scores: [0, 0], remaining: g.duration * 60, running: false }));
+  const setDuration = value => update(g => { const minutes = Math.max(1, Math.min(240, Number(value) || 1)); g.duration = minutes; g.remaining = minutes * 60; g.running = false; return g; });
+  const switchRoom = code => {
+    const next = code.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 12);
+    if (!next || next === room) return;
+    setRoom(next); setGame(readRoom(next));
+  };
+  const overlayUrl = new URL(location.href); overlayUrl.searchParams.set('room', room); overlayUrl.searchParams.set('view', 'overlay');
+  const copyOverlay = async () => { try { await navigator.clipboard.writeText(overlayUrl.href); setCopied(true); setTimeout(() => setCopied(false), 1800); } catch { window.prompt('Copia il link OBS:', overlayUrl.href); } };
+  if (overlay) return <main className="overlay"><div className="scorebar"><section className="scorebar-team scorebar-red"><b>{game.names[0]}</b></section><div className="scorebar-center"><div className="scorebar-points"><strong>{game.scores[0]}</strong><i>—</i><strong>{game.scores[1]}</strong></div><span className="scorebar-clock">{time}</span></div><section className="scorebar-team scorebar-gold"><b>{game.names[1]}</b></section></div></main>;
+  return <main className="app"><header><div className="timer"><span className={game.running ? 'timer-value active' : 'timer-value'}>{time}</span><button className="timer-action" onClick={toggleTimer} aria-label={game.running ? 'Pausa timer' : 'Avvia timer'}>{game.running ? <Pause/> : <Play/>}</button><button className="timer-reset" onClick={reset} aria-label="Riavvia timer e azzera punti"><RotateCcw/></button></div><button className="settings-button" onClick={() => setOpen(true)} aria-label="Impostazioni"><Settings/></button></header><div className="teams">{game.names.map((team,i)=><section className={`team team-${i}`} key={i}><input aria-label={`Nome squadra ${i+1}`} value={team} onChange={e=>name(i,e.target.value)} maxLength={18}/><button className="score-area" onClick={()=>point(i,1)} aria-label={`Aggiungi punto a ${team}`}><span className="score">{game.scores[i]}</span><span className="add"><Plus/> Punto</span></button><button className="undo" onClick={()=>point(i,-1)} aria-label={`Annulla punto per ${team}`}><Minus/></button></section>)}</div>{open&&<div className="shade" onClick={()=>setOpen(false)}><div className="dialog" onClick={e=>e.stopPropagation()}><div className="dialog-head"><h2>Impostazioni</h2><button className="settings-button" onClick={()=>setOpen(false)} aria-label="Chiudi"><X/></button></div><label>Codice stanza<input value={room} maxLength={12} onChange={e=>switchRoom(e.target.value)} /></label><button className="room-new" onClick={()=>switchRoom(makeRoom())}><Shuffle size={17}/> Crea una nuova stanza</button><button className="room-copy" onClick={copyOverlay}>{copied?<Check size={17}/>:<Copy size={17}/>} {copied?'Link OBS copiato':'Copia link overlay OBS'}</button><label>Squadra 1<input value={game.names[0]} onChange={e=>name(0,e.target.value)} /></label><label>Squadra 2<input value={game.names[1]} onChange={e=>name(1,e.target.value)} /></label><label>Durata partita (minuti)<input type="number" min="1" max="240" value={game.duration} onChange={e=>setDuration(e.target.value)} /></label><button className="save" onClick={()=>setOpen(false)}>FATTO</button></div></div>}</main>;
+}
+
+createRoot(document.getElementById('root')).render(<App/>);
